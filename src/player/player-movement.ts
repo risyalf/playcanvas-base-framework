@@ -9,6 +9,7 @@ class PlayerMovement extends pc.ScriptType {
     // Attribute konfigurasi
     controlMode: number;
     cameraEntity: pc.Entity;
+    animEntity: pc.Entity;
     sprintMultiplier: number;
     rotationSpeed: number;
     turnSpeed: number;
@@ -23,6 +24,8 @@ class PlayerMovement extends pc.ScriptType {
     private camForward: pc.Vec3;
     private camRight: pc.Vec3;
     private currentAnim: string;
+    private animComponent: pc.AnimComponent | null = null;
+    private legacyAnimComponent: pc.AnimationComponent | null = null;
 
     initialize() {
         // Otomatis cari kamera di scene jika belum di-assign
@@ -52,11 +55,16 @@ class PlayerMovement extends pc.ScriptType {
         this.camRight = new pc.Vec3();
         this.currentAnim = '';
 
-        // Inisialisasi animasi default (Idle) jika menggunakan komponen Animation legacy
-        if (this.entity.animation) {
+        // Inisialisasi animasi default (Idle) jika menggunakan komponen Animation legacy atau Anim Component
+        this.animComponent = this.getAnimComponent();
+        this.legacyAnimComponent = this.getLegacyAnimationComponent();
+
+        if (this.legacyAnimComponent) {
             this.currentAnim = this.idleAnim;
-            this.entity.animation.play(this.idleAnim, 0.2);
-            this.entity.animation.loop = true;
+            this.legacyAnimComponent.play(this.idleAnim, 0.2);
+            this.legacyAnimComponent.loop = true;
+        } else if (this.animComponent) {
+            this.animComponent.setBoolean('isMoving', false);
         }
 
         this.on('destroy', () => {
@@ -220,19 +228,81 @@ class PlayerMovement extends pc.ScriptType {
     private updateAnimation(isMoving: boolean, currentSpeed: number) {
         const targetAnim = isMoving ? this.runAnim : this.idleAnim;
 
-        // 1. Dukungan untuk Anim Component modern (Anim State Graph)
-        if (this.entity.anim) {
-            this.entity.anim.setBoolean('isMoving', isMoving);
-            // this.entity.anim.setFloat('speed', isMoving ? currentSpeed : 0);
+        // 1. Dukungan untuk Anim Component modern (Anim State Graph) - cek entity sendiri atau child
+        const animComp = this.animComponent || (this.animComponent = this.getAnimComponent());
+        if (animComp) {
+            animComp.setBoolean('isMoving', isMoving);
+            // animComp.setFloat('speed', isMoving ? currentSpeed : 0);
         }
 
-        // 2. Dukungan untuk Animation Component legacy
-        if (this.entity.animation) {
+        // 2. Dukungan untuk Animation Component legacy - cek entity sendiri atau child
+        const legacyAnim = this.legacyAnimComponent || (this.legacyAnimComponent = this.getLegacyAnimationComponent());
+        if (legacyAnim) {
             if (this.currentAnim !== targetAnim) {
                 this.currentAnim = targetAnim;
-                this.entity.animation.play(targetAnim, 0.2);
+                legacyAnim.play(targetAnim, 0.2);
             }
         }
+    }
+
+    private getAnimComponent(): pc.AnimComponent | null {
+        // Cek jika entity child khusus di-assign via attribute
+        if (this.animEntity) {
+            if (this.animEntity.anim) return this.animEntity.anim;
+            if (typeof (this.animEntity as any).findComponent === 'function') {
+                const comp = (this.animEntity as any).findComponent('anim') as pc.AnimComponent;
+                if (comp) return comp;
+            }
+        }
+
+        // Cek pada entity ini langsung
+        if (this.entity.anim) return this.entity.anim;
+
+        // Cek pada seluruh hirarki child menggunakan findComponent
+        if (typeof (this.entity as any).findComponent === 'function') {
+            const comp = (this.entity as any).findComponent('anim') as pc.AnimComponent;
+            if (comp) return comp;
+        }
+
+        // Fallback: cek anak-anak langsung (direct children)
+        if (this.entity.children && this.entity.children.length > 0) {
+            for (const child of this.entity.children) {
+                const anim = (child as pc.Entity).anim;
+                if (anim) return anim;
+            }
+        }
+
+        return null;
+    }
+
+    private getLegacyAnimationComponent(): pc.AnimationComponent | null {
+        // Cek jika entity child khusus di-assign via attribute
+        if (this.animEntity) {
+            if (this.animEntity.animation) return this.animEntity.animation;
+            if (typeof (this.animEntity as any).findComponent === 'function') {
+                const comp = (this.animEntity as any).findComponent('animation') as pc.AnimationComponent;
+                if (comp) return comp;
+            }
+        }
+
+        // Cek pada entity ini langsung
+        if (this.entity.animation) return this.entity.animation;
+
+        // Cek pada seluruh hirarki child menggunakan findComponent
+        if (typeof (this.entity as any).findComponent === 'function') {
+            const comp = (this.entity as any).findComponent('animation') as pc.AnimationComponent;
+            if (comp) return comp;
+        }
+
+        // Fallback: cek anak-anak langsung (direct children)
+        if (this.entity.children && this.entity.children.length > 0) {
+            for (const child of this.entity.children) {
+                const anim = (child as pc.Entity).animation;
+                if (anim) return anim;
+            }
+        }
+
+        return null;
     }
 }
 
@@ -255,6 +325,12 @@ PlayerMovement.attributes.add("cameraEntity", {
     type: 'entity',
     title: "Camera Entity",
     description: "Kamera yang menjadi patokan arah gerak (kosongkan jika otomatis cari 'Camera')"
+});
+
+PlayerMovement.attributes.add("animEntity", {
+    type: 'entity',
+    title: "Anim Entity",
+    description: "Child entity yang memiliki komponen Anim/Animation (opsional, jika kosong akan otomatis dicari di child)"
 });
 
 PlayerMovement.attributes.add("baseValueSpeed", {

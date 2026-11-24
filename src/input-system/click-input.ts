@@ -7,6 +7,16 @@ class ClickInput implements IInput {
     cameraEntity?: pc.Entity;
     ignoreEntity?: pc.Entity;
 
+    // Thresholds untuk membedakan antara Tap (jalan) dan Drag/Swipe (gerak kamera)
+    public dragThreshold: number = 10; // Toleransi pergeseran pixel
+    public maxTapDuration: number = 300; // Toleransi durasi sentuhan tap (ms)
+
+    private pointerStartX: number = 0;
+    private pointerStartY: number = 0;
+    private pointerStartTime: number = 0;
+    private isTracking: boolean = false;
+    private isDragAction: boolean = false;
+
     // Scratch vector untuk kalkulasi raycast tanpa alokasi GC setiap klik
     private rayStart: pc.Vec3 = new pc.Vec3();
     private rayEnd: pc.Vec3 = new pc.Vec3();
@@ -21,21 +31,106 @@ class ClickInput implements IInput {
     }
 
     private bindEvents(): void {
+        // Event Mouse
         this.app.mouse?.on(pc.EVENT_MOUSEDOWN, this.onMouseDown, this);
+        this.app.mouse?.on(pc.EVENT_MOUSEMOVE, this.onMouseMove, this);
+        this.app.mouse?.on(pc.EVENT_MOUSEUP, this.onMouseUp, this);
+
+        // Event Touch (Mobile)
         this.app.touch?.on(pc.EVENT_TOUCHSTART, this.onTouchStart, this);
+        this.app.touch?.on(pc.EVENT_TOUCHMOVE, this.onTouchMove, this);
+        this.app.touch?.on(pc.EVENT_TOUCHEND, this.onTouchEnd, this);
+        this.app.touch?.on(pc.EVENT_TOUCHCANCEL, this.onTouchCancel, this);
     }
 
     private onMouseDown(event: pc.MouseEvent): void {
         if (event.button === pc.MOUSEBUTTON_LEFT) {
-            this.handlePointerDown(event.x, event.y);
+            this.startTracking(event.x, event.y);
+        }
+    }
+
+    private onMouseMove(event: pc.MouseEvent): void {
+        this.checkDrag(event.x, event.y);
+    }
+
+    private onMouseUp(event: pc.MouseEvent): void {
+        if (event.button === pc.MOUSEBUTTON_LEFT) {
+            this.endTracking(event.x, event.y);
         }
     }
 
     private onTouchStart(event: pc.TouchEvent): void {
-        if (event.touches.length > 0) {
+        if (event.touches.length === 1) {
             const touch = event.touches[0];
-            this.handlePointerDown(touch.x, touch.y);
+            this.startTracking(touch.x, touch.y);
+        } else if (event.touches.length > 1) {
+            // Jika multi-touch (pinch-to-zoom), batalkan tracking tap
+            this.isDragAction = true;
         }
+    }
+
+    private onTouchMove(event: pc.TouchEvent): void {
+        if (event.touches.length === 1) {
+            this.checkDrag(event.touches[0].x, event.touches[0].y);
+        } else if (event.touches.length > 1) {
+            this.isDragAction = true;
+        }
+    }
+
+    private onTouchEnd(event: pc.TouchEvent): void {
+        if (event.changedTouches.length > 0) {
+            const touch = event.changedTouches[0];
+            this.endTracking(touch.x, touch.y);
+        } else {
+            this.cancelTracking();
+        }
+    }
+
+    private onTouchCancel(): void {
+        this.cancelTracking();
+    }
+
+    private startTracking(screenX: number, screenY: number): void {
+        this.pointerStartX = screenX;
+        this.pointerStartY = screenY;
+        this.pointerStartTime = performance.now();
+        this.isTracking = true;
+        this.isDragAction = false;
+    }
+
+    private checkDrag(screenX: number, screenY: number): void {
+        if (!this.isTracking) return;
+
+        const dx = screenX - this.pointerStartX;
+        const dy = screenY - this.pointerStartY;
+        if (Math.hypot(dx, dy) > this.dragThreshold) {
+            this.isDragAction = true; // Terdeteksi gesture swipe / drag kamera
+        }
+    }
+
+    private endTracking(screenX: number, screenY: number): void {
+        if (!this.isTracking) return;
+
+        const elapsed = performance.now() - this.pointerStartTime;
+        const dx = screenX - this.pointerStartX;
+        const dy = screenY - this.pointerStartY;
+        const distance = Math.hypot(dx, dy);
+
+        // Hanya tembakkan raycast dan perintah jalan jika sentuhan merupakan TAP murni:
+        // 1. Tidak terdeteksi drag (isDragAction === false)
+        // 2. Jarak pergeseran titik awal dan titik lepas di bawah threshold (< 10px)
+        // 3. Durasi sentuh singkat di bawah maxTapDuration (< 300ms)
+        if (!this.isDragAction && distance <= this.dragThreshold && elapsed <= this.maxTapDuration) {
+            this.handlePointerDown(screenX, screenY);
+        }
+
+        this.cancelTracking();
+    }
+
+    private cancelTracking(): void {
+        this.isTracking = false;
+        this.isDragAction = false;
+        this.pointerStartTime = 0;
     }
 
     /**
@@ -135,6 +230,12 @@ class ClickInput implements IInput {
 
     public destroy(): void {
         this.app.mouse?.off(pc.EVENT_MOUSEDOWN, this.onMouseDown, this);
+        this.app.mouse?.off(pc.EVENT_MOUSEMOVE, this.onMouseMove, this);
+        this.app.mouse?.off(pc.EVENT_MOUSEUP, this.onMouseUp, this);
+
         this.app.touch?.off(pc.EVENT_TOUCHSTART, this.onTouchStart, this);
+        this.app.touch?.off(pc.EVENT_TOUCHMOVE, this.onTouchMove, this);
+        this.app.touch?.off(pc.EVENT_TOUCHEND, this.onTouchEnd, this);
+        this.app.touch?.off(pc.EVENT_TOUCHCANCEL, this.onTouchCancel, this);
     }
 }
