@@ -14,8 +14,6 @@ class PopUpTrigger extends pc.ScriptType {
     }
 
     onTriggerEnter = (other: pc.Entity) => {
-        console.log("Trigger start:", other.name);
-        console.log(other.tags);
         if (other.tags.has("player") && !this.isInteracted) {
             this.app.fire("openPopUp", this.id);
             this.isInteracted = true;
